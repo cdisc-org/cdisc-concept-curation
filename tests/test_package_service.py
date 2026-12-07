@@ -106,14 +106,42 @@ class TestAvailability:
         out = ps.package_contents(_client(), "1999-01-01")
         assert (out["bcs_available"], out["specs_available"]) == (False, False)
 
-    def test_package_list_failure_assumes_both_available(self):
+    def test_package_list_failure_marks_kind_failed_without_per_date_fetch(self):
+        # #114: a failed list must not trigger more (likely also failing) fetches.
         c = _client()
         c.get_bc_packages.return_value = [{"error": "boom"}]
         c.get_spec_packages.return_value = [{"error": "boom"}]
+        out = ps.package_contents(c, "2024-05-01")
+        c.get_package_bcs.assert_not_called()
+        c.get_package_specs.assert_not_called()
+        # "available" stays True (we can't rule it out) so the page shows the error, not a 404
+        assert (out["bcs_available"], out["specs_available"]) == (True, True)
+        assert out["bcs_failed"] and out["specs_failed"]
+        assert out["errors"] == ["boom", "boom"]
+
+    def test_one_list_failing_still_resolves_the_other_kind(self):
+        c = _client()
+        c.get_spec_packages.return_value = [{"error": "spec list down"}]
+        c.get_package_bcs.return_value = [{"href": "/p/C1", "title": "One"}]
+        out = ps.package_contents(c, "2024-05-01")
+        c.get_package_specs.assert_not_called()
+        assert out["bcs"] == [{"id": "C1", "title": "One"}] and not out["bcs_failed"]
+        assert out["specs_failed"] and out["errors"] == ["spec list down"]
+
+    def test_package_lists_fetched_once(self):
+        c = _client()
         c.get_package_bcs.return_value = []
         c.get_package_specs.return_value = []
-        out = ps.package_contents(c, "2024-05-01")
-        assert (out["bcs_available"], out["specs_available"]) == (True, True)
+        ps.package_contents(c, "2023-02-13")
+        assert c.get_bc_packages.call_count == 1 and c.get_spec_packages.call_count == 1
+
+    def test_precomputed_index_is_reused(self):
+        c = _client()
+        index = ps.package_index(c)
+        c.get_package_bcs.return_value = []
+        c.get_package_specs.return_value = []
+        ps.package_contents(c, "2023-02-13", index=index)
+        assert c.get_bc_packages.call_count == 1 and c.get_spec_packages.call_count == 1
 
     def test_failed_fetch_is_flagged(self):
         c = _client()
@@ -151,6 +179,29 @@ class TestCompare:
         assert out["specs"]["added"] == [] and out["specs"]["removed"] == []
         assert "2023-01-01" in out["specs"]["skipped"]
         assert out["bcs"]["skipped"] is None
+
+    def test_package_lists_fetched_once_per_comparison(self):
+        c = _cmp_client(["2023-01-01", "2024-01-01"], ["2023-01-01", "2024-01-01"])
+        ps.compare_packages(c, "2023-01-01", "2024-01-01")
+        assert c.get_bc_packages.call_count == 1 and c.get_spec_packages.call_count == 1
+
+    def test_failed_package_lists_make_no_per_date_fetches(self):
+        # #114: with a hanging Library this used to be ~10 sequential timeouts.
+        c = _cmp_client([], [])
+        c.get_bc_packages.return_value = [{"error": "timeout"}]
+        c.get_spec_packages.return_value = [{"error": "timeout"}]
+        out = ps.compare_packages(c, "2023-01-01", "2024-01-01")
+        assert c.get_bc_packages.call_count == 1 and c.get_spec_packages.call_count == 1
+        c.get_package_bcs.assert_not_called()
+        c.get_package_specs.assert_not_called()
+        assert out["bcs"]["skipped"] and out["specs"]["skipped"]
+
+    def test_list_packages_accepts_precomputed_index(self):
+        c = _client()
+        index = ps.package_index(c)
+        pkgs, errors = ps.list_packages(c, with_errors=True, index=index)
+        assert [p["date"] for p in pkgs] == ["2025-01-01", "2024-05-01", "2023-02-13"] and errors == []
+        assert c.get_bc_packages.call_count == 1 and c.get_spec_packages.call_count == 1
 
     def test_failed_fetch_skips_that_kind_and_reports_error(self):
         c = _cmp_client(["2023-01-01", "2024-01-01"], ["2023-01-01", "2024-01-01"])
@@ -322,19 +373,6 @@ class TestDomains:
         c = MagicMock()
         c.get_domain_specs.return_value = [{"error": "down"}]
         assert ps.domain_specs(c, "VS") == ([], ["down"])
-
-    def test_latest_spec_package_date_picks_newest_with_specs(self):
-        assert ps.latest_spec_package_date(_client()) == ("2025-01-01", [])
-
-    def test_latest_spec_package_date_none_without_spec_packages(self):
-        c = _client()
-        c.get_spec_packages.return_value = []
-        assert ps.latest_spec_package_date(c) == (None, [])
-
-    def test_latest_spec_package_date_surfaces_list_errors(self):
-        c = _client()
-        c.get_spec_packages.return_value = [{"error": "boom"}]
-        assert ps.latest_spec_package_date(c) == (None, ["boom"])
 
 
 class TestCategories:

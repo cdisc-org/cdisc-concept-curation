@@ -641,3 +641,15 @@ class TestLockedSpecCard:
     def test_card_shows_which_row_is_being_edited(self, client, app, sample_bc):
         body = self._body(client, app, sample_bc, "provisional")
         assert 'id="variable-row-card-subtitle"' in body
+
+
+def test_side_card_width_uses_bootstrap_offcanvas_variable():
+    """#114: `.offcanvas.offcanvas-end` (0,2,0) beats a plain `width` on
+    `.spec-var-card` (0,1,0); set Bootstrap's custom property instead."""
+    import re
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parent.parent / "static" / "css" / "custom.css").read_text()
+    rule = re.search(r"\.spec-var-card\s*\{([^}]*)\}", css).group(1)
+    assert "--bs-offcanvas-width" in rule
+    assert not re.search(r"(^|;)\s*width\s*:", rule)

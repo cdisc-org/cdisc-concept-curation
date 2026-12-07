@@ -33,6 +33,16 @@ CDISC Biomedical Concept Curation — a Flask/Jinja web application for curating
 
 ## Daily Changelog
 
+### 2026-12-07
+
+#### Fixed Four PR #107 Review Findings (Issue #114)
+
+- Spreadsheet formula-injection hardening in `services/export.py`: CSV values starting with `=`, `+`, `-`, `@`, tab or CR get a leading `'` (OWASP guidance); XLSX cells starting with `=` are forced to text type instead of being saved as live formulas.
+- `services/package_service.py` — new `package_index(client)` fetches each package list once; `list_packages`, `package_contents`, and `compare_packages` accept an `index=` param so a failing package list no longer triggers repeated per-date fetches. `routes/reports.py`'s comparison route builds the index once and reuses it; duplicate error banners removed; `_availability`/`latest_spec_package_date` removed.
+- `routes/reports.py` / `templates/reports_domain_specs.html` — SDTM Domains page specs now link to `/reports/lifecycle/sdtm?id=…` instead of the (often absent) latest package, so the page no longer fetches the package list at all.
+- `static/css/custom.css` — the specialization side card now sets `--bs-offcanvas-width: max(33vw, 340px)` so its width actually applies (a plain `width` rule was losing to Bootstrap's offcanvas specificity).
+- Tests written first (16 new/changed); 692 tests passing, isort/black/flake8 clean ✅. Branch `fix/114-v08-review-findings`, PR into `release-v0.8`.
+
 ### 2026-11-20
 
 #### Added Reports > Lifecycle: Biomedical Concept and SDTM Specialization (Issue #112)

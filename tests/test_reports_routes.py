@@ -238,6 +238,39 @@ def test_comparison_shows_fetch_errors_and_does_not_diff_failed_side(client):
     assert "Could not compare" in html
 
 
+def test_comparison_fetches_package_lists_once(client):
+    c = _client_mock()
+    with patch("routes.reports.CDISCApiClient", return_value=c):
+        client.get("/reports/comparison?a=2023-02-13&b=2024-05-01")
+    assert c.get_bc_packages.call_count == 1 and c.get_spec_packages.call_count == 1
+
+
+def test_comparison_with_failed_package_lists_skips_fetches_and_shows_error_once(client):
+    c = _client_mock()
+    c.get_bc_packages.return_value = [{"error": "Library timeout"}]
+    c.get_spec_packages.return_value = [{"error": "Library timeout"}]
+    with patch("routes.reports.CDISCApiClient", return_value=c):
+        resp = client.get("/reports/comparison?a=2023-02-13&b=2024-05-01")
+    html = resp.get_data(as_text=True)
+    assert resp.status_code == 200
+    assert c.get_bc_packages.call_count == 1 and c.get_spec_packages.call_count == 1
+    c.get_package_bcs.assert_not_called()
+    c.get_package_specs.assert_not_called()
+    assert html.count("CDISC Library error: Library timeout") == 1
+    assert "Could not compare" in html
+
+
+def test_package_detail_with_failed_lists_shows_error_not_404(client):
+    c = _client_mock()
+    c.get_bc_packages.return_value = [{"error": "Library timeout"}]
+    c.get_spec_packages.return_value = [{"error": "Library timeout"}]
+    with patch("routes.reports.CDISCApiClient", return_value=c):
+        resp = client.get("/reports/packages/2023-02-13")
+    assert resp.status_code == 200 and "Library timeout" in resp.get_data(as_text=True)
+    c.get_package_bcs.assert_not_called()
+    c.get_package_specs.assert_not_called()
+
+
 def test_comparison_explains_kind_missing_from_one_package(client):
     c = _client_mock()
     c.get_spec_packages.return_value = [{"href": "/mdr/specializations/sdtm/packages/2024-05-01/datasetspecializations", "title": "t"}]
@@ -299,12 +332,14 @@ def test_domains_api_error_shows_banner_not_500(client):
     assert resp.status_code == 200 and "boom" in resp.get_data(as_text=True)
 
 
-def test_domain_specs_listed_by_title_with_latest_package_links(client):
+def test_domain_specs_listed_by_title_with_lifecycle_links(client):
+    # #114: packages are deltas, so the newest package rarely holds a given
+    # spec; each row links to its Lifecycle (every release that loaded it).
     with _patch():
         html = client.get("/reports/domains/VS").get_data(as_text=True)
     assert html.index("Body Mass Index") < html.index("Systolic Blood Pressure")
-    # latest spec package in the mock is 2024-05-01
-    assert 'href="/reports/packages/2024-05-01/spec/SYSBP"' in html
+    assert 'href="/reports/lifecycle/sdtm?id=SYSBP"' in html
+    assert "/reports/packages/" not in html.split("<table", 1)[1]
 
 
 def test_domain_with_no_specs_shows_empty_state(client):
@@ -318,23 +353,12 @@ def test_unknown_domain_is_404(client):
         assert client.get("/reports/domains/ZZ").status_code == 404
 
 
-def test_domain_specs_without_spec_package_are_plain_text_with_notice(client):
+def test_domain_specs_do_not_fetch_package_lists(client):
     c = _client_mock()
-    c.get_spec_packages.return_value = []
     with patch("routes.reports.CDISCApiClient", return_value=c):
         html = client.get("/reports/domains/VS").get_data(as_text=True)
-    assert "Systolic Blood Pressure" in html and "/spec/SYSBP" not in html
-    assert "No SDTM specialization package" in html
-
-
-def test_domain_specs_package_list_error_is_shown_not_reported_as_missing(client):
-    c = _client_mock()
-    c.get_spec_packages.return_value = [{"error": "boom"}]
-    with patch("routes.reports.CDISCApiClient", return_value=c):
-        html = client.get("/reports/domains/VS").get_data(as_text=True)
-    assert "CDISC Library error: boom" in html
+    c.get_spec_packages.assert_not_called()
     assert "No SDTM specialization package" not in html
-    assert "Systolic Blood Pressure" in html and "/spec/SYSBP" not in html
 
 
 def test_domain_specs_breadcrumb(client):

@@ -48,7 +48,8 @@ def package_item(date, kind, item):
 @bp.route("/comparison")
 def comparison():
     client = CDISCApiClient()
-    pkgs, errors = ps.list_packages(client, with_errors=True)
+    index = ps.package_index(client)  # fetched once per request (#114)
+    pkgs, errors = ps.list_packages(client, with_errors=True, index=index)
     date_a = request.args.get("a", "").strip()
     date_b = request.args.get("b", "").strip()
     result = None
@@ -61,7 +62,9 @@ def comparison():
         else:
             # Always compare older -> newer so Added/Removed read naturally.
             date_a, date_b = sorted((date_a, date_b))
-            result = ps.compare_packages(client, date_a, date_b)
+            result = ps.compare_packages(client, date_a, date_b, index=index)
+            # List errors are already shown above the form; don't repeat them.
+            result["errors"] = [e for e in result["errors"] if e not in errors]
     return render_template("reports_comparison.html", packages=pkgs, errors=errors, a=date_a, b=date_b, result=result, warning=warning)
 
 
@@ -97,8 +100,7 @@ def domain_detail(domain):
             return redirect(url_for("reports.domains"))
         abort(404)
     specs, spec_errors = ps.domain_specs(client, domain)
-    package_date, package_errors = ps.latest_spec_package_date(client)
-    return render_template("reports_domain_specs.html", domain=domain, specs=specs, errors=spec_errors + package_errors, package_date=package_date)
+    return render_template("reports_domain_specs.html", domain=domain, specs=specs, errors=spec_errors)
 
 
 @bp.route("/categories")

@@ -10,9 +10,6 @@
 </div>
 
 {% for e in errors %}<div class="alert alert-warning">CDISC Library error: {{ e }}</div>{% endfor %}
-{% if specs and not package_date and not errors %}
-<div class="alert alert-warning">No SDTM specialization package is available, so detail links are disabled.</div>
-{% endif %}
 
 <div class="bc-card">
   {% if specs %}
@@ -27,7 +24,8 @@
       {% for s in specs %}
       <tr>
         <td>
-          {% if package_date %}<a href="{{ url_for('reports.package_item', date=package_date, kind='spec', item=s.id) }}">{{ s.title or s.id }}</a>{% else %}{{ s.title or s.id }}{% endif %}
+          {# Packages are deltas, so link to the spec's Lifecycle (every release that loaded it) rather than a single package. #}
+          <a href="{{ url_for('reports.lifecycle_sdtm', id=s.id) }}">{{ s.title or s.id }}</a>
         </td>
         <td>{{ s.id }}</td>
       </tr>
