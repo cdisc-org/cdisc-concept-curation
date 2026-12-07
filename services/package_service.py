@@ -37,23 +37,37 @@ def _split(links):
     return good, errors
 
 
-def list_packages(client, with_errors=False):
+def package_index(client):
+    """Fetch the BC and SDTM-specialization package lists ONCE.
+
+    Returns {"bc": (set of dates, [errors]), "spec": (set of dates, [errors])}.
+    Pass it as ``index=`` to the functions below so one request never
+    re-fetches a list (a failing list is not cached by the client, so each
+    re-fetch could be another full timeout — #114).
+    """
+    index = {}
+    for kind, links in (("bc", client.get_bc_packages()), ("spec", client.get_spec_packages())):
+        good, errors = _split(links)
+        index[kind] = ({d for d in (package_date(lnk["href"]) for lnk in good) if d}, errors)
+    return index
+
+
+def list_packages(client, with_errors=False, index=None):
     """Union of BC and SDTM-specialization packages, newest first.
 
     Returns [{date, has_bc, has_spec}]; with ``with_errors`` returns
     (packages, [error messages]).
     """
+    index = index or package_index(client)
     packages = {}
     errors = []
-    for links, flag in ((client.get_bc_packages(), "has_bc"), (client.get_spec_packages(), "has_spec")):
-        good, errs = _split(links)
+    for kind, flag in (("bc", "has_bc"), ("spec", "has_spec")):
+        dates, errs = index[kind]
         errors.extend(errs)
-        for lnk in good:
-            date = package_date(lnk["href"])
-            if date:
-                packages.setdefault(date, {"date": date, "has_bc": False, "has_spec": False})[flag] = True
+        for date in dates:
+            packages.setdefault(date, {"date": date, "has_bc": False, "has_spec": False})[flag] = True
     result = sorted(packages.values(), key=lambda p: p["date"], reverse=True)
-    return (result, errors) if with_errors else result
+    return (result, list(dict.fromkeys(errors))) if with_errors else result
 
 
 def _items(links):
@@ -94,42 +108,29 @@ def category_bcs(client, category):
     return _items(client.get_category_bcs(category))
 
 
-def latest_spec_package_date(client):
-    """(date, errors): effective date of the newest SDTM specialization package
-    (None if there is none) and any error messages from loading that list, so a
-    failed fetch is never mistaken for "no package"."""
-    good, errors = _split(client.get_spec_packages())
-    dates = [d for d in (package_date(lnk["href"]) for lnk in good) if d]
-    return (max(dates) if dates else None), errors
-
-
 _KIND_LABELS = {"bcs": "biomedical concept", "specs": "SDTM specialization"}
 
 
-def _availability(client, date):
-    """(has_bc, has_spec) for ``date`` from the package lists.
-
-    If a package list itself failed to load we can't tell, so assume both
-    exist and let the per-kind fetches report their own errors.
-    """
-    packages, errors = list_packages(client, with_errors=True)
-    if errors:
-        return True, True
-    match = next((p for p in packages if p["date"] == date), None)
-    return (match["has_bc"], match["has_spec"]) if match else (False, False)
-
-
-def package_contents(client, date):
+def package_contents(client, date, index=None):
     """Contents of one package, fetching only the kinds it actually has.
 
     Returns {bcs, specs, errors, bcs_available, specs_available,
     bcs_failed, specs_failed}. A kind that doesn't exist for the date is
     "unavailable" (not an error); a kind whose fetch failed is "failed".
+    If a kind's package LIST failed we can't tell whether the date has it:
+    it is reported as available-but-failed (so the page shows the error,
+    not a 404) and its per-date fetch is skipped rather than attempted
+    against a Library that is already failing.
     """
-    has_bc, has_spec = _availability(client, date)
+    index = index or package_index(client)
     out = {"errors": []}
-    for key, available, fetch in (("bcs", has_bc, client.get_package_bcs), ("specs", has_spec, client.get_package_specs)):
-        items, errors = _items(fetch(date)) if available else ([], [])
+    for key, kind, fetch in (("bcs", "bc", client.get_package_bcs), ("specs", "spec", client.get_package_specs)):
+        dates, list_errors = index[kind]
+        if list_errors:
+            available, items, errors = True, [], list_errors
+        else:
+            available = date in dates
+            items, errors = _items(fetch(date)) if available else ([], [])
         out[key] = items
         out[f"{key}_available"] = available
         out[f"{key}_failed"] = bool(errors)
@@ -167,7 +168,7 @@ def _compare_kind(key, a, b, date_a, date_b):
     return _compare_items(a[key], b[key])
 
 
-def compare_packages(client, date_a, date_b):
+def compare_packages(client, date_a, date_b, index=None):
     """Compare package ``date_a`` (older/base) with ``date_b``.
 
     Returns {"bcs": {...}, "specs": {...}, "errors": [...]} where each of
@@ -175,12 +176,13 @@ def compare_packages(client, date_a, date_b):
     message (None when the comparison ran). Field-level changes for common
     items are computed lazily via ``diff_items``.
     """
-    a = package_contents(client, date_a)
-    b = package_contents(client, date_b)
+    index = index or package_index(client)
+    a = package_contents(client, date_a, index=index)
+    b = package_contents(client, date_b, index=index)
     return {
         "bcs": _compare_kind("bcs", a, b, date_a, date_b),
         "specs": _compare_kind("specs", a, b, date_a, date_b),
-        "errors": a["errors"] + b["errors"],
+        "errors": list(dict.fromkeys(a["errors"] + b["errors"])),
     }
 
 
