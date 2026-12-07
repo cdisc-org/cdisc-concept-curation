@@ -13,6 +13,7 @@ from services.export import (
     export_governance_xlsx,
     export_json,
     export_odm_xml,
+    export_specialization_csv,
 )
 from services.ingestion import VARIABLE_FIELDS, parse_xlsx
 
@@ -338,3 +339,110 @@ class TestExportOdmXml:
         ns = {"odm": "http://www.cdisc.org/ns/odm/v1.3"}
         item_defs = root.findall("odm:ItemDef", ns)
         assert len(item_defs) == 2
+
+
+class TestExportSpecializationCsv:
+    def _spec(self):
+        spec = DatasetSpecialization(vlm_group_id="C64854.LB", bc_id="C64854", domain="LB", short_name="Ketones LB", status="provisional")
+        spec.variables = [
+            {"sdtm_variable": "LBTESTCD", "codelist": "LBTESTCD, with comma", "data_type": "text"},
+            {"sdtm_variable": "LBORRES", "value_list": 'a "quoted" value\nsecond line'},
+        ]
+        return spec
+
+    def test_header_uses_all_variable_field_labels(self):
+        import csv
+        import io
+
+        from services.ingestion import VARIABLE_FIELD_DEFS
+
+        rows = list(csv.reader(io.StringIO(export_specialization_csv(self._spec()))))
+        assert rows[0] == ["VLM Group ID", "BC ID", "Domain", "Short Name"] + [label for _, label in VARIABLE_FIELD_DEFS]
+        assert len(rows[0]) == 4 + 24
+
+    def test_one_row_per_variable_with_spec_columns_repeated(self):
+        import csv
+        import io
+
+        rows = list(csv.reader(io.StringIO(export_specialization_csv(self._spec()))))
+        assert len(rows) == 3
+        assert rows[1][:4] == ["C64854.LB", "C64854", "LB", "Ketones LB"]
+        assert rows[2][4] == "LBORRES"
+
+    def test_values_with_commas_quotes_newlines_round_trip(self):
+        import csv
+        import io
+
+        rows = list(csv.reader(io.StringIO(export_specialization_csv(self._spec()))))
+        assert rows[1][4 + VARIABLE_FIELDS.index("codelist")] == "LBTESTCD, with comma"
+        assert rows[2][4 + VARIABLE_FIELDS.index("value_list")] == 'a "quoted" value\nsecond line'
+
+    def test_spec_without_variables_exports_single_spec_row(self):
+        import csv
+        import io
+
+        spec = DatasetSpecialization(vlm_group_id="X.LB", bc_id="X", domain="LB", short_name="n")
+        rows = list(csv.reader(io.StringIO(export_specialization_csv(spec))))
+        assert len(rows) == 2
+        assert rows[1][:4] == ["X.LB", "X", "LB", "n"]
+
+
+# ── Formula-injection hardening (#114) ────────────────────────────────────
+
+FORMULA_VALUES = ['=HYPERLINK("http://x","y")', "+cmd|' /C calc'!A0", "-2+3", "@SUM(A1)", "\t=1+1", "\r=1+1"]
+
+
+class TestCsvFormulaEscaping:
+    def _rows(self, spec):
+        import csv
+        import io
+
+        return list(csv.reader(io.StringIO(export_specialization_csv(spec))))
+
+    def test_formula_leading_variable_values_are_prefixed(self):
+        spec = DatasetSpecialization(vlm_group_id="X.LB", bc_id="X", domain="LB", short_name="n")
+        spec.variables = [{"sdtm_variable": "LBORRES", "value_list": v} for v in FORMULA_VALUES]
+        rows = self._rows(spec)
+        col = 4 + VARIABLE_FIELDS.index("value_list")
+        assert [r[col] for r in rows[1:]] == ["'" + v for v in FORMULA_VALUES]
+
+    def test_formula_leading_spec_columns_are_prefixed(self):
+        spec = DatasetSpecialization(vlm_group_id="X.LB", bc_id="X", domain="LB", short_name="=1+1")
+        assert self._rows(spec)[1][3] == "'=1+1"
+
+    def test_ordinary_values_are_unchanged(self):
+        spec = DatasetSpecialization(vlm_group_id="X.LB", bc_id="X", domain="LB", short_name="Ketones")
+        spec.variables = [{"sdtm_variable": "LBORRES", "value_list": "a=b; c+d"}]
+        rows = self._rows(spec)
+        assert rows[1][3] == "Ketones"
+        assert rows[1][4 + VARIABLE_FIELDS.index("value_list")] == "a=b; c+d"
+
+
+class TestXlsxFormulaEscaping:
+    def test_formula_like_spec_values_are_stored_as_text(self, app):
+        with app.app_context():
+            db.session.add(BiomedicalConcept(bc_id="X", short_name="x", status="provisional"))
+            spec = DatasetSpecialization(vlm_group_id="X.LB", bc_id="X", domain="LB", short_name="=1+1", status="provisional")
+            spec.variables = [{"sdtm_variable": "LBORRES", "value_list": '=HYPERLINK("http://x","y")'}]
+            db.session.add(spec)
+            db.session.commit()
+            wb = openpyxl.load_workbook(export_governance_xlsx([], [spec]))
+        ws = wb["SDTM_LB"]
+        headers = [c.value for c in ws[1]]
+        value_cell = ws.cell(row=2, column=headers.index("value_list") + 1)
+        name_cell = ws.cell(row=2, column=headers.index("short_name") + 1)
+        assert value_cell.data_type == "s" and value_cell.value == '=HYPERLINK("http://x","y")'
+        assert name_cell.data_type == "s" and name_cell.value == "=1+1"
+
+    def test_formula_like_bc_and_dec_values_are_stored_as_text(self, app):
+        with app.app_context():
+            bc = BiomedicalConcept(bc_id="X", short_name="x", definition="=1+1", status="provisional")
+            db.session.add(bc)
+            db.session.add(DataElementConcept(dec_id="X.DEC.1", bc_id="X", dec_label="=2+2", sort_order=0))
+            db.session.commit()
+            wb = openpyxl.load_workbook(export_governance_xlsx([bc]))
+        ws = wb.active
+        def_cell = ws.cell(row=2, column=GOVERNANCE_HEADERS.index("definition") + 1)
+        dec_cell = ws.cell(row=3, column=GOVERNANCE_HEADERS.index("dec_label") + 1)
+        assert def_cell.data_type == "s" and def_cell.value == "=1+1"
+        assert dec_cell.data_type == "s" and dec_cell.value == "=2+2"

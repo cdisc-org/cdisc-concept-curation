@@ -1,3 +1,4 @@
+import csv
 import io
 import json
 import logging
@@ -14,7 +15,7 @@ try:
 except ImportError:
     etree = None
 
-from services.ingestion import VARIABLE_FIELDS
+from services.ingestion import VARIABLE_FIELD_DEFS, VARIABLE_FIELDS
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,32 @@ DEC_ODM_DATA_TYPES = {
     "date": "date",
     "datetime": "datetime",
 }
+
+
+# ── Spreadsheet formula-injection hardening (#114) ─────────────────────────
+# Free-text values (value lists, definitions, labels…) are user-entered and
+# land in files reviewers open in Excel/Sheets. A cell starting with one of
+# these characters can be evaluated as a formula (or DDE command).
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value):
+    """Prefix a formula-leading string with ``'`` so spreadsheet apps show it
+    as text (OWASP CSV-injection guidance). Other values pass through."""
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def _set_cell(ws, row, column, value):
+    """Write ``value`` to an openpyxl cell, forcing strings to be stored as
+    text. openpyxl otherwise saves strings starting with ``=`` as formulas;
+    as a text cell the exact value is kept (so re-import round-trips) but is
+    never evaluated."""
+    cell = ws.cell(row=row, column=column, value=value)
+    if isinstance(value, str) and value.startswith("="):
+        cell.data_type = "s"
+    return cell
 
 
 def export_json(bc_list):
@@ -110,7 +137,7 @@ def export_governance_xlsx(bc_objects, spec_objects=None):
 
         # BC-only row (DEC columns left blank)
         for col_idx, header in enumerate(GOVERNANCE_HEADERS, start=1):
-            ws.cell(row=row_idx, column=col_idx, value=bc_vals.get(header, ""))
+            _set_cell(ws, row_idx, col_idx, bc_vals.get(header, ""))
         row_idx += 1
 
         # One row per DEC, repeating BC fields
@@ -129,7 +156,7 @@ def export_governance_xlsx(bc_objects, spec_objects=None):
                     val = dec.dec_id or ""
                 else:
                     val = getattr(dec, header, "") or ""
-                ws.cell(row=row_idx, column=col_idx, value=val)
+                _set_cell(ws, row_idx, col_idx, val)
             row_idx += 1
 
     if spec_objects:
@@ -167,13 +194,29 @@ def export_governance_xlsx(bc_objects, spec_objects=None):
                 for variable in variables:
                     for col_idx, header in enumerate(spec_headers, start=1):
                         value = header_vals[header] if header in header_vals else variable.get(header, "")
-                        spec_ws.cell(row=row_idx, column=col_idx, value=value)
+                        _set_cell(spec_ws, row_idx, col_idx, value)
                     row_idx += 1
 
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
     return buf
+
+
+def export_specialization_csv(spec):
+    """Export one DatasetSpecialization as CSV text for review/sharing.
+
+    One row per variable; the four spec-level columns are repeated on every
+    row, followed by all VARIABLE_FIELD_DEFS columns under their display
+    labels. A spec with no variables yields a single spec-only row.
+    """
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["VLM Group ID", "BC ID", "Domain", "Short Name"] + [label for _, label in VARIABLE_FIELD_DEFS])
+    spec_cols = [spec.vlm_group_id, spec.bc_id, spec.domain or "", spec.short_name or ""]
+    for variable in spec.variables or [{}]:
+        writer.writerow([_csv_safe(v) for v in spec_cols + [variable.get(field, "") for field in VARIABLE_FIELDS]])
+    return out.getvalue()
 
 
 def export_odm_xml(bc_list):
