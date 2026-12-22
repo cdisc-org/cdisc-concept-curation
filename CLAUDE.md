@@ -13,7 +13,7 @@ Flask web app for curating CDISC Biomedical Concepts (BCs). Replaces spreadsheet
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# Required env var
+# Optional: without a key the app runs, but CDISC Library panels show errors
 export CDISC_API_KEY=your_key_here
 
 # Start dev server
@@ -49,9 +49,9 @@ pytest tests/test_bc_routes.py -v   # single file
 - Tests use an in-memory SQLite database via `TestConfig` in
   `tests/conftest.py`; an autouse `clean_db` fixture drops/creates all tables
   around every test. No env vars required; external API clients are mocked.
-- Pre-commit (`.pre-commit-config.yaml`) runs black, flake8, and pytest on
-  every commit.
-- CI (`.github/workflows/ci.yml`) runs `pytest --tb=short` on Python 3.12.
+- Pre-commit (`.pre-commit-config.yaml`) runs isort, black, flake8, and pytest
+  on every commit.
+- CI (`.github/workflows/ci.yml`) runs `pytest --tb=short` on Python 3.11 and 3.12.
 
 ## Architecture
 
@@ -114,11 +114,13 @@ coexist. Tests call `mcp_server.server._dispatch` directly
 
 ## Config
 
-All configuration is in `config.py` via environment variables:
+Configuration comes from environment variables, read in `config.py` except for
+the LOINC credentials, which `services/loinc_api.py` reads directly:
 
 | Var | Default | Purpose |
 |-----|---------|---------|
 | `CDISC_API_KEY` | `''` | CDISC Library API authentication |
+| `CDISC_SUBSCRIPTION_KEY` | `''` | Used instead of `CDISC_API_KEY` when set (`Ocp-Apim-Subscription-Key` header) |
 | `SECRET_KEY` | `'dev-secret-key-change-in-prod'` | Flask session secret |
 | `DATABASE_URL` | `sqlite:///cdisc_curation.db` | Database connection string (resolves to `instance/cdisc_curation.db`) |
 | `PORT` | `8081` | Dev server port |
@@ -133,4 +135,4 @@ NCIt API base: `https://api-evsrest.nci.nih.gov/api/v1`
 - Always follow test driven development principles.
 - When updating Python code, ensure the associated unit tests are updated accordingly.
 - Execute the appropriate unit tests after updating Python code.
-- Any front-end/UI work — the `frontend-design` skill, the `cdisc-frontend-dev` agent, or hand-written templates/CSS — MUST apply the `cdisc-brand-guidelines` skill (CDISC Blue `#134678`, Purple `#553278`, Orange `#D57E00`, Green `#286040`; Arial). Invoke it before creating or updating any UI, not just when the user says "on-brand." 
+- Before creating or updating any UI (through the `frontend-design` skill, the `cdisc-frontend-dev` agent, or hand-written templates/CSS), load the `cdisc-brand-guidelines` skill and apply it: CDISC Blue `#134678`, Purple `#553278`, Orange `#D57E00`, Green `#286040`; Arial. This applies to all UI work, whether or not the user mentions branding.

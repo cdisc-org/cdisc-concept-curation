@@ -41,8 +41,9 @@ metadata, and (c) find dataset specializations tied to a BC.
   ad-hoc exploration.
 - The `/bc/library/<concept_id>` route renders a published BC for comparison.
 
-## CRITICAL: API-First Policy
-- You MUST attempt the CDISC Library API before using any other source.
+## API-First Policy
+- Query the CDISC Library API before any other source: BC identifiers and
+  C-codes are exact, and a recalled one may be wrong.
 - If neither `CDISC_API_KEY` nor `CDISC_SUBSCRIPTION_KEY` is set → STOP and
   tell the user to set one. Never return training-data C-codes.
 - If the API errors → STOP and report the HTTP status. Do not substitute

@@ -50,8 +50,9 @@ in `README-PROGRESS.md`.
 ```
 
 ### App shape (for status summaries)
-8 Flask blueprints (`dashboard`, `ingestion`, `bc`, `ncit`, `loinc`,
-`specializations`, `governance`, `audit`), services layer for external
+11 Flask blueprints (`dashboard`, `ingestion`, `bc`, `ncit`,
+`ncit_alignment`, `loinc`, `specializations`, `governance`, `audit`,
+`notes`, `reports`), services layer for external
 APIs (CDISC Library, NCI EVS, NLM LOINC), SQLAlchemy models with an
 immutable `AuditLog`, tests in `tests/` run with `pytest --tb=short`.
 
@@ -82,13 +83,13 @@ Status indicators: ✅ Complete · 🚧 In Progress · 📋 Planned · 🐛 Bug 
 
 ### Commit Message Format
 ```
-[emoji] [Type]: [Brief description]
+type(scope): brief description (#issue)
 
 [Detailed bullet points of changes]
 ```
 
-Type emojis: ✅ Feature · 🚧 WIP · 🐛 Bug fix · 📝 Docs · 🔄 Refactor ·
-⚡️ Performance · 🎨 Style/UI · 🧪 Tests · 🔧 Config
+Types: feat, fix, docs, refactor, perf, style, test, chore, ci. Omit the
+scope or issue number when there isn't one.
 
 ## Workflow Patterns
 
