@@ -3,6 +3,9 @@
 *.py[cod]
 *$py.class
 
+# Git worktrees
+.worktrees/
+
 # Virtual environments
 .venv/
 venv/

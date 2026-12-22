@@ -18,8 +18,7 @@ Rank findings by severity; note file:line.
 2. **Audit coverage** — every mutation of `BiomedicalConcept`,
    `DataElementConcept`, `GovernanceRecord`, or `IngestionRecord` must write
    an `AuditLog` row (before/after state as dicts). A commit that changes
-   data without an audit entry is a defect. (Known historical gap:
-   `ncit.resolve`.)
+   data without an audit entry is a defect.
 3. **Schema changes** — any change to a model requires an Alembic revision
    in `migrations/versions/` (`flask db migrate`), not just the model edit.
    Watch for edits that rely on `db.create_all()` picking up new columns —
@@ -42,8 +41,8 @@ Rank findings by severity; note file:line.
 - Broad `except Exception` where a specific exception fits; silent failure
   paths without logging.
 - Secrets: no keys/tokens in code; config comes from `config.py` env vars.
-- Duplicated blocks that should be a helper (the repeated
-  `AuditLog(...) + add + commit` pattern is the canonical example).
+- Duplicated blocks that should be a helper. New audit entries should call
+  `services/audit.py: log_change()`, not build `AuditLog(...)` inline.
 - SQL injection is unlikely via the ORM, but flag any raw `text()`/string
   SQL with interpolated input.
 - Jinja templates: user-supplied values must not be marked `|safe`.
